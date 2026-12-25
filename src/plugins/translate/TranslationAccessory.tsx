@@ -1,26 +1,9 @@
-/*
- * Vencord, a modification for Discord's desktop app
- * Copyright (c) 2023 Vendicated and contributors
- *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 3 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program.  If not, see <https://www.gnu.org/licenses/>.
-*/
-
 import { Message } from "@vencord/discord-types";
 import { Parser, useEffect, useState } from "@webpack/common";
 
+import { settings } from "./settings";
 import { TranslateIcon } from "./TranslateIcon";
-import { cl, TranslationValue } from "./utils";
+import { cl, translate, TranslationValue } from "./utils";
 
 interface TranslationSetter {
     messageId: string;
@@ -29,7 +12,12 @@ interface TranslationSetter {
 
 const TranslationSetters = new Set<TranslationSetter>();
 
-export function handleTranslate(messageId: string, data: TranslationValue) {
+const translationCache = new Map<string, TranslationValue>();
+
+export function handleTranslate(
+    messageId: string,
+    data: TranslationValue
+) {
     for (const setter of TranslationSetters) {
         if (setter.messageId === messageId) {
             setter.handleTranslation(data);
@@ -48,11 +36,27 @@ function Dismiss({ onDismiss }: { onDismiss: () => void; }) {
     );
 }
 
-export function TranslationAccessory({ message }: { message: Message; }) {
-    const [translation, setTranslation] = useState<TranslationValue>();
+export function TranslationAccessory({
+    message
+}: {
+    message: Message;
+}) {
+    const [translation, setTranslation] =
+        useState<TranslationValue>();
+
+    const {
+        autoTranslate,
+        receivedInput,
+        receivedOutput,
+        service
+    } = settings.use([
+        "autoTranslate",
+        "receivedInput",
+        "receivedOutput",
+        "service"
+    ]);
 
     useEffect(() => {
-        // Ignore MessageLinkEmbeds messages
         if ((message as any).vencordEmbeddedBy) return;
 
         const setter: TranslationSetter = {
@@ -61,17 +65,102 @@ export function TranslationAccessory({ message }: { message: Message; }) {
         };
 
         TranslationSetters.add(setter);
-        return () => void TranslationSetters.delete(setter);
-    }, []);
+
+        return () => {
+            TranslationSetters.delete(setter);
+        };
+    }, [message.id]);
+
+    useEffect(() => {
+        if (!autoTranslate) {
+            setTranslation(undefined);
+            return;
+        }
+
+        if ((message as any).vencordEmbeddedBy) return;
+
+        const content =
+            message.content ||
+            message.messageSnapshots?.[0]?.message.content ||
+            "";
+
+        if (!content.trim()) return;
+
+        let cancelled = false;
+
+        const cacheKey = JSON.stringify([
+            message.id,
+            content,
+            receivedInput,
+            receivedOutput,
+            service
+        ]);
+
+        const cached = translationCache.get(cacheKey);
+
+        if (cached) {
+            setTranslation(cached);
+            return;
+        }
+
+        setTranslation(undefined);
+
+        async function autoTranslateMessage() {
+            try {
+                const result = await translate(
+                    "received",
+                    content
+                );
+
+                if (cancelled) return;
+
+                if (translationCache.size >= 1000) {
+                    translationCache.clear();
+                }
+
+                translationCache.set(cacheKey, result);
+                setTranslation(result);
+            } catch (error) {
+                console.error(
+                    "[Translate] Auto-translation failed:",
+                    error
+                );
+            }
+        }
+
+        void autoTranslateMessage();
+
+        return () => {
+            cancelled = true;
+        };
+    }, [
+        message.id,
+        message.content,
+        autoTranslate,
+        receivedInput,
+        receivedOutput,
+        service
+    ]);
 
     if (!translation) return null;
 
     return (
         <span className={cl("accessory")}>
-            <TranslateIcon width={16} height={16} className={cl("accessory-icon")} />
+            <TranslateIcon
+                width={16}
+                height={16}
+                className={cl("accessory-icon")}
+            />
+
             {Parser.parse(translation.text)}
+
             <br />
-            (translated from {translation.sourceLanguage} - <Dismiss onDismiss={() => setTranslation(undefined)} />)
+
+            (translated from {translation.sourceLanguage}
+            {" - "}
+            <Dismiss
+                onDismiss={() => setTranslation(undefined)}
+            />)
         </span>
     );
 }
