@@ -72,7 +72,8 @@ export const settings = definePluginSettings({
     },
     autoTranslate: {
         type: OptionType.BOOLEAN,
-        description: "Automatically translate your messages before sending. You can also Shift+click or right-click the translate button to toggle this",
+        description:
+            "Automatically translate incoming and outgoing messages using your selected languages.",
         default: false
     },
     showAutoTranslateTooltip: {
